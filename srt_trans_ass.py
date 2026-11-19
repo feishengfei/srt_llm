@@ -5,6 +5,7 @@ import aiohttp
 import pysrt
 from tqdm import tqdm
 from pathlib import Path
+import re
 
 # ===================== 【用户可修改常量区】 =====================
 # 手动维护本地模型列表，index0 = 默认首选模型
@@ -77,17 +78,41 @@ STYLE_TARGET = dict(
     Encoding=1
 )
 
-# 语种对应的system prompt
+# 语种对应的system prompt：约束禁止输出思考过程标签
 LANG_PROMPTS = {
-    "en": "You are a professional subtitle translator, translate Chinese into English. Output ONLY translation result, no explanation, no extra notes, no markdown.",
-    "ja": "あなたはプロの字幕翻訳者です。中国語を日本語に翻訳してください。翻訳結果だけ出力し、説明・コメント・Markdownを一切含めないでください。",
-    "ko": "당신은 전문 자막 번역가입니다. 중국어를 한국어로 번역하세요. 번역 결과만 출력하고 설명, 주석, 마크다운을 절대 넣지 마세요."
+    "en": """You are professional subtitle translator. Translate Chinese text to English.
+RULES:
+1. ONLY output final translated text.
+2. DO NOT output any thinking process, analysis, reasoning, explanation.
+3. NEVER output  tags or any inner‑monologue content.
+4. No markdown, no notes, no extra words.""",
+
+    "ja": """あなたはプロの字幕翻訳者。中国語を日本語へ翻訳してください。
+ルール：
+1. 翻訳結果のテキストだけ出力せよ。
+2. 思考プロセス、分析、解説を一切出力禁止。
+3. タグを絶対出力しない。
+4. Markdown、注釈、余分な文章は出力しない。""",
+
+    "ko": """전문 자막 번역가입니다. 중국어를 한국어로 번역하십시오.
+규칙:
+1. 최종 번역된 텍스트만 출력하십시오.
+2. 사고과정, 분석, 설명 절대 출력 금지.
+3.  태그를 절대 출력하지 마십시오.
+4. 마크다운, 주석, 불필요한 문장 금지."""
 }
 
 MAX_RETRY = 3
-REQUEST_TIMEOUT = 30
-SLIDING_WINDOW_SIZE = 2  # 取前面N条原始中文作为参考上下文
+REQUEST_TIMEOUT = 60
+SLIDING_WINDOW_SIZE = 2
+MAX_TOKENS = 262144   # 放大输出token上限，避免思考块把输出截断
+TEMPERATURE = 0.1     # 字幕翻译，0.0‑0.2推荐
 # =================================================================
+
+def strip_think_block(text: str) -> str:
+    """兜底清洗：彻底删除 ... 以及中间所有内容，多行兼容"""
+    cleaned = re.sub(r"[\s\S]*?", "", text, flags=re.DOTALL)
+    return cleaned.strip()
 
 def build_ass_style_line(style: dict) -> str:
     fmt = "Style: {Name},{Fontname},{Fontsize},{PrimaryColour},{SecondaryColour},{BackColour},{Bold},{Italic},{Underline},{StrikeOut},{ScaleX},{ScaleY},{Spacing},{Angle},{BorderStyle},{Outline},{Shadow},{Alignment},{MarginL},{MarginR},{MarginV},{Encoding}"
@@ -188,7 +213,9 @@ async def translate_one(
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content}
-        ]
+        ],
+        "temperature": TEMPERATURE,
+        "max_tokens": MAX_TOKENS
     }
     url = f"{API_COMPAT_BASE}/chat/completions"
 
@@ -199,6 +226,9 @@ async def translate_one(
                     resp.raise_for_status()
                     j = await resp.json()
                     res_text = j["choices"][0]["message"]["content"].strip()
+                    # 调试可打开下面打印，查看模型原始返回
+                    print("RAW:", res_text)
+                    res_text = strip_think_block(res_text)
                     return res_text
             except Exception as e:
                 await asyncio.sleep(1.0 * (attempt+1))
@@ -254,7 +284,7 @@ async def process_single_file(
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需-i)")
+    parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需‑i)")
     parser.add_argument("-l", "--lang", default="en", choices=["en","ja","ko"], help="目标语种 en/ja/ko 默认en")
     parser.add_argument("-J", "--jobs", type=int, default=1, help="单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
@@ -267,7 +297,7 @@ async def main():
 
     # 校验model index
     if args.model_index < 0 or args.model_index >= len(MODEL_KEYS):
-        print(f"❌ model-index 越界。合法下标范围:0~{len(MODEL_KEYS)-1}")
+        print(f"❌ model‑index 越界。合法下标范围:0~{len(MODEL_KEYS)-1}")
         for i,k in enumerate(MODEL_KEYS):
             print(f"  [{i}] {k}")
         raise SystemExit(1)
@@ -312,3 +342,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
