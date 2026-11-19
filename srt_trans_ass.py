@@ -10,11 +10,11 @@ import re
 # ===================== 【用户可修改常量区】 =====================
 # 手动维护本地模型列表，index0 = 默认首选模型
 MODEL_KEYS = [
+    "openai/gpt-oss-20b",
     "deepseek-v4-pro-qwen3.5-9b-uncensored-mlx",
     "deepseek-v4-pro-qwen3.5-9b-uncensored-heretic",
     "openai-gpt-oss-20b-heretic-uncensored-neo-imatrix",
-    "gemma-4-e4b-it",
-    "openai/gpt-oss-20b"
+    "gemma-4-e4b-it"
 ]
 
 LM_STUDIO_HOST = "localhost"
@@ -22,15 +22,15 @@ LM_STUDIO_PORT = 1234
 API_NATIVE_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/api/v1"
 API_COMPAT_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1"
 
-# ASS Script Info
-ASS_PLAYRES_X = 1920
-ASS_PLAYRES_Y = 1080
+# ========== 竖屏 9:16 1080 × 1920 ==========
+ASS_PLAYRES_X = 1080
+ASS_PLAYRES_Y = 1920
 
-# ASS样式：源字幕(中文主字幕)
+# ASS样式：SOURCE 中文主字幕【放在上方，白色 RGB(255,255,255)】
 STYLE_SOURCE = dict(
     Name="Source",
     Fontname="PingFang SC",
-    Fontsize=26,
+    Fontsize=76,
     PrimaryColour="&H00FFFFFF",
     OutlineColour="&H00000000",
     BackColour="&H00000000",
@@ -43,21 +43,21 @@ STYLE_SOURCE = dict(
     Spacing=0,
     Angle=0,
     BorderStyle=1,
-    Outline=1,
-    Shadow=0.5,
+    Outline=2,
+    Shadow=0.8,
     Alignment=2,
-    MarginL=20,
-    MarginR=20,
-    MarginV=70,
+    MarginL=40,
+    MarginR=40,
+    MarginV=320,    # 上边距，中文放上面
     Encoding=1
 )
 
-# ASS样式：翻译目标字幕（副字幕，在下方，字号小，灰色）
+# ASS样式：TARGET 英文翻译字幕【放在下方，黄色 RGB(255,255,0)】
 STYLE_TARGET = dict(
     Name="Target",
     Fontname="PingFang SC",
-    Fontsize=16,
-    PrimaryColour="&H00CCCCCC",
+    Fontsize=60,
+    PrimaryColour="&H0000FFFF",
     OutlineColour="&H00000000",
     BackColour="&H00000000",
     Bold=0,
@@ -69,50 +69,42 @@ STYLE_TARGET = dict(
     Spacing=0,
     Angle=0,
     BorderStyle=1,
-    Outline=1,
-    Shadow=0.5,
+    Outline=2,
+    Shadow=0.8,
     Alignment=2,
-    MarginL=20,
-    MarginR=20,
-    MarginV=120,
+    MarginL=40,
+    MarginR=40,
+    MarginV=190,    # 下边距，英文放下面
     Encoding=1
 )
 
-# 语种对应的system prompt：约束禁止输出思考过程标签
+# 语种对应的system prompt
 LANG_PROMPTS = {
     "en": """You are professional subtitle translator. Translate Chinese text to English.
 RULES:
 1. ONLY output final translated text.
 2. DO NOT output any thinking process, analysis, reasoning, explanation.
-3. NEVER output  tags or any inner‑monologue content.
-4. No markdown, no notes, no extra words.""",
+3. No markdown, no notes, no extra words.""",
 
     "ja": """あなたはプロの字幕翻訳者。中国語を日本語へ翻訳してください。
 ルール：
 1. 翻訳結果のテキストだけ出力せよ。
 2. 思考プロセス、分析、解説を一切出力禁止。
-3. タグを絶対出力しない。
-4. Markdown、注釈、余分な文章は出力しない。""",
+3. Markdown、注釈、余分な文章は出力しない。""",
 
     "ko": """전문 자막 번역가입니다. 중국어를 한국어로 번역하십시오.
 규칙:
 1. 최종 번역된 텍스트만 출력하십시오.
 2. 사고과정, 분석, 설명 절대 출력 금지.
-3.  태그를 절대 출력하지 마십시오.
-4. 마크다운, 주석, 불필요한 문장 금지."""
+3. 마크다운, 주석, 불필요한 문장 금지."""
 }
 
 MAX_RETRY = 3
 REQUEST_TIMEOUT = 60
 SLIDING_WINDOW_SIZE = 2
-MAX_TOKENS = 262144   # 放大输出token上限，避免思考块把输出截断
-TEMPERATURE = 0.1     # 字幕翻译，0.0‑0.2推荐
+MAX_TOKENS = 262144
+TEMPERATURE = 0.1
 # =================================================================
-
-def strip_think_block(text: str) -> str:
-    """兜底清洗：彻底删除 ... 以及中间所有内容，多行兼容"""
-    cleaned = re.sub(r"[\s\S]*?", "", text, flags=re.DOTALL)
-    return cleaned.strip()
 
 def build_ass_style_line(style: dict) -> str:
     fmt = "Style: {Name},{Fontname},{Fontsize},{PrimaryColour},{SecondaryColour},{BackColour},{Bold},{Italic},{Underline},{StrikeOut},{ScaleX},{ScaleY},{Spacing},{Angle},{BorderStyle},{Outline},{Shadow},{Alignment},{MarginL},{MarginR},{MarginV},{Encoding}"
@@ -147,6 +139,7 @@ def build_ass_content(srt_items: list[pysrt.SubRipItem], translated_list: list[s
         end = srt_time_to_ass(sub.end)
         src_text = sub.text.replace("\n", "\\N")
         tgt_text = target_text.replace("\n", "\\N") if target_text else ""
+        # Source中文在上，Target英文在下，顺序不变，靠MarginV控制位置
         ass_lines.append(f"Dialogue: 0,{start},{end},Source,,0,0,0,,{src_text}")
         ass_lines.append(f"Dialogue: 0,{start},{end},Target,,0,0,0,,{tgt_text}")
     return "\n".join(ass_lines)
@@ -185,7 +178,7 @@ async def unload_all_models(session: aiohttp.ClientSession):
     print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
     try:
-        async with session.post(url, timeout=60) as resp:
+        async with session.post(url, data=None, timeout=60) as resp:
             if resp.status != 200:
                 print(f"⚠️ 卸载模型返回非200: {resp.status}")
     except Exception as e:
@@ -226,9 +219,8 @@ async def translate_one(
                     resp.raise_for_status()
                     j = await resp.json()
                     res_text = j["choices"][0]["message"]["content"].strip()
-                    # 调试可打开下面打印，查看模型原始返回
                     print("RAW:", res_text)
-                    res_text = strip_think_block(res_text)
+                    # 你要求：去掉think过滤函数，直接返回原文
                     return res_text
             except Exception as e:
                 await asyncio.sleep(1.0 * (attempt+1))
@@ -342,4 +334,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
