@@ -4,6 +4,7 @@ import asyncio
 import aiohttp
 import pysrt
 from tqdm import tqdm
+from pathlib import Path
 
 # ===================== 【用户可修改常量区】 =====================
 # 手动维护本地模型列表，index0 = 默认首选模型
@@ -149,18 +150,18 @@ async def load_model(session: aiohttp.ClientSession, model_key: str):
     url = f"{API_NATIVE_BASE}/models/load"
     payload = {"model": model_key}
     async with session.post(url, json=payload, timeout=120) as resp:
-        if resp.status >=400:
+        if resp.status >= 400:
             text = await resp.text()
             raise RuntimeError(f"加载模型失败 status={resp.status}, resp={text}")
         print(f"✅ 模型 {model_key} 加载完成")
 
 
 async def unload_all_models(session: aiohttp.ClientSession):
-    print("\n🧹 执行卸载全部模型，释放内存")
+    print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
     try:
         async with session.post(url, timeout=60) as resp:
-            if resp.status !=200:
+            if resp.status != 200:
                 print(f"⚠️ 卸载模型返回非200: {resp.status}")
     except Exception as e:
         print(f"⚠️ 卸载模型异常 {e}")
@@ -207,30 +208,81 @@ async def translate_one(
     return ""
 
 
+async def process_single_file(
+    input_path: Path,
+    lang: str,
+    jobs: int,
+    model_key: str,
+    session: aiohttp.ClientSession
+):
+    """处理单个srt文件，生成ass"""
+    output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
+    print(f"\n===== 处理文件：{input_path} =====")
+    print(f"📄 输出文件自动生成: {output_path}")
+
+    srt_subs = pysrt.open(str(input_path))
+    items = list(srt_subs)
+    print(f"📖 读取SRT完成，共 {len(items)} 条字幕")
+
+    semaphore = asyncio.Semaphore(jobs)
+    tasks = []
+    ref_buffer = []
+    for idx, sub in enumerate(items):
+        current_raw = sub.text.strip()
+        ref = ref_buffer[-SLIDING_WINDOW_SIZE:]
+        task = translate_one(
+            session=session,
+            sem=semaphore,
+            system_prompt=LANG_PROMPTS[lang],
+            ref_texts=ref,
+            current_text=current_raw,
+            model_identifier=model_key
+        )
+        tasks.append(task)
+        ref_buffer.append(current_raw)
+
+    pbar = tqdm(total=len(tasks), desc="翻译进度")
+    translated_results = await asyncio.gather(*tasks)
+    pbar.update(len(translated_results))
+    pbar.close()
+
+    ass_text = build_ass_content(items, translated_results)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(ass_text)
+    print(f"✅ ASS输出完成 → {output_path.resolve()}")
+
+
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("-i", "--input-srt", required=True, help="输入srt文件路径")
-    parser.add_argument("-o", "--output-ass", required=True, help="输出ass文件路径")
+    parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需-i)")
     parser.add_argument("-l", "--lang", default="en", choices=["en","ja","ko"], help="目标语种 en/ja/ko 默认en")
-    parser.add_argument("-G", "--jobs", type=int, default=1, help="并发请求数，默认1串行")
+    parser.add_argument("-J", "--jobs", type=int, default=1, help="单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
     args = parser.parse_args()
 
+    # 没有传入任何文件，打印帮助并退出
+    if not args.srt_files:
+        parser.print_help()
+        raise SystemExit(1)
+
     # 校验model index
-    if args.model_index <0 or args.model_index >= len(MODEL_KEYS):
+    if args.model_index < 0 or args.model_index >= len(MODEL_KEYS):
         print(f"❌ model-index 越界。合法下标范围:0~{len(MODEL_KEYS)-1}")
         for i,k in enumerate(MODEL_KEYS):
             print(f"  [{i}] {k}")
         raise SystemExit(1)
     target_model_key = MODEL_KEYS[args.model_index]
-    system_prompt = LANG_PROMPTS[args.lang]
 
-    # 解析srt
-    srt_subs = pysrt.open(args.input_srt)
-    items = list(srt_subs)
-    print(f"📖 读取SRT完成，共 {len(items)} 条字幕")
+    # 校验输入文件存在
+    input_paths: list[Path] = []
+    for fpath in args.srt_files:
+        p = Path(fpath)
+        if not p.is_file():
+            print(f"❌ 文件不存在：{fpath}")
+            raise SystemExit(1)
+        input_paths.append(p)
 
-    connector = aiohttp.TCPConnector(limit=args.jobs+4)
+    connector = aiohttp.TCPConnector(limit=args.jobs + 4)
     async with aiohttp.ClientSession(connector=connector) as session:
         await check_lmstudio_connect(session)
         all_models = await get_loaded_model_list(session)
@@ -238,7 +290,6 @@ async def main():
         if target_model_key not in all_keys:
             raise SystemExit(f"❌脚本内置模型key {target_model_key} 在LM‑Studio返回模型列表不存在，请核对MODEL_KEYS")
 
-        # 判断是否已经加载实例
         model_meta = next(m for m in all_models if m["key"] == target_model_key)
         loaded_instances = model_meta.get("loaded_instances", [])
         if len(loaded_instances) == 0:
@@ -246,40 +297,15 @@ async def main():
         else:
             print(f"✅ 模型 {target_model_key} 已经处于加载状态，复用")
 
-        semaphore = asyncio.Semaphore(args.jobs)
-        tasks = []
-        ref_buffer = []
-        # 注意：即使并发，滑动参考上下文按原始顺序的源文本；任务列表按顺序构建
-        for idx, sub in enumerate(items):
-            current_raw = sub.text.strip()
-            ref = ref_buffer[-SLIDING_WINDOW_SIZE:]
-            task = translate_one(
-                session=session,
-                sem=semaphore,
-                system_prompt=system_prompt,
-                ref_texts=ref,
-                current_text=current_raw,
-                model_identifier=target_model_key
+        # 文件之间串行执行
+        for in_path in input_paths:
+            await process_single_file(
+                input_path=in_path,
+                lang=args.lang,
+                jobs=args.jobs,
+                model_key=target_model_key,
+                session=session
             )
-            tasks.append(task)
-            ref_buffer.append(current_raw)
-
-        translated_results = []
-        pbar = tqdm(total=len(tasks), desc="翻译进度")
-        for coro in asyncio.as_completed(tasks):
-            res = await coro
-            translated_results.append(res)
-            pbar.update(1)
-        pbar.close()
-
-        # as_completed会乱序，恢复原始顺序
-        # 重新执行 gather 保证顺序（简单方案）
-        translated_results = await asyncio.gather(*tasks)
-
-        ass_text = build_ass_content(items, translated_results)
-        with open(args.output_ass, "w", encoding="utf‑8") as f:
-            f.write(ass_text)
-        print(f"\n✅ ASS输出完成 → {args.output_ass}")
 
         await unload_all_models(session)
 
