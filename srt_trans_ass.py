@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-import asyncio
-import aiohttp
-import pysrt
+import requests
 from tqdm import tqdm
 from pathlib import Path
 import re
@@ -155,11 +153,13 @@ RULES:
 2. 사고과정, 분석, 설명 절대 출력 금지.
 3. 마크다운, 주석, 불필요한 문장 금지."""
 }
+
 MAX_RETRY = 3
 REQUEST_TIMEOUT = 60
 SLIDING_WINDOW_SIZE = 2
 MAX_TOKENS = 262144
 TEMPERATURE = 0.1
+
 # =================================================================
 
 def build_ass_style_line(style: dict) -> str:
@@ -168,14 +168,14 @@ def build_ass_style_line(style: dict) -> str:
     return fmt.format(**style)
 
 
-def srt_time_to_ass(t: pysrt.SubRipTime) -> str:
+def srt_time_to_ass(hours, minutes, seconds, milliseconds) -> str:
     """SRT HH:MM:SS,mmm → ASS H:MM:SS.cc"""
-    total_seconds = t.hours * 3600 + t.minutes * 60 + t.seconds
-    centi = t.milliseconds // 10
-    return f"{t.hours}:{t.minutes:02d}:{t.seconds:02d}.{centi:02d}"
+    total_seconds = hours * 3600 + minutes * 60 + seconds
+    centi = milliseconds // 10
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{centi:02d}"
 
 
-def build_ass_content(srt_items: list[pysrt.SubRipItem],
+def build_ass_content(srt_items: list,
                      translated_list: list[str],
                      playres_x: int,
                      playres_y: int,
@@ -197,8 +197,8 @@ def build_ass_content(srt_items: list[pysrt.SubRipItem],
     ass_lines.append("[Events]")
     ass_lines.append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
     for sub, target_text in zip(srt_items, translated_list):
-        start = srt_time_to_ass(sub.start)
-        end = srt_time_to_ass(sub.end)
+        start = srt_time_to_ass(sub.start.hours, sub.start.minutes, sub.start.seconds, sub.start.milliseconds)
+        end = srt_time_to_ass(sub.end.hours, sub.end.minutes, sub.end.seconds, sub.end.milliseconds)
         src_text = sub.text.replace("\n", "\\N")
         tgt_text = target_text.replace("\n", "\\N") if target_text else ""
         ass_lines.append(f"Dialogue: 0,{start},{end},Source,,0,0,0,,{src_text}")
@@ -206,54 +206,50 @@ def build_ass_content(srt_items: list[pysrt.SubRipItem],
     return "\n".join(ass_lines)
 
 
-async def check_lmstudio_connect(session: aiohttp.ClientSession):
+def check_lmstudio_connect():
     url = f"{API_NATIVE_BASE}/models"
     try:
-        async with session.get(url, timeout=5) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"LM Studio connect fail status={resp.status}")
+        resp = requests.get(url, timeout=5)
+        if resp.status_code != 200:
+            raise RuntimeError(f"LM Studio connect fail status={resp.status_code}")
     except Exception as e:
         raise SystemExit(f"❌ 无法连接 LM Studio {LM_STUDIO_HOST}:{LM_STUDIO_PORT} , error: {e}")
 
 
-async def get_loaded_model_list(session: aiohttp.ClientSession):
+def get_loaded_model_list():
     url = f"{API_NATIVE_BASE}/models"
-    async with session.get(url, timeout=10) as resp:
-        resp.raise_for_status()
-        data = await resp.json()
+    resp = requests.get(url, timeout=10)
+    resp.raise_for_status()
+    data = resp.json()
     return data["models"]
 
 
-async def load_model(session: aiohttp.ClientSession, model_key: str):
+def load_model(model_key: str):
     print(f"🔄 正在加载模型: {model_key}")
     url = f"{API_NATIVE_BASE}/models/load"
     payload = {"model": model_key}
-    async with session.post(url, json=payload, timeout=120) as resp:
-        if resp.status >= 400:
-            text = await resp.text()
-            raise RuntimeError(f"加载模型失败 status={resp.status}, resp={text}")
-        print(f"✅ 模型 {model_key} 加载完成")
+    resp = requests.post(url, json=payload, timeout=120)
+    if resp.status_code >= 400:
+        text = resp.text
+        raise RuntimeError(f"加载模型失败 status={resp.status_code}, resp={text}")
+    print(f"✅ 模型 {model_key} 加载完成")
 
 
-async def unload_all_models(session: aiohttp.ClientSession):
+def unload_all_models():
     print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
     try:
-        async with session.post(url, json={}, timeout=60) as resp:
-            if resp.status != 200:
-                print(f"⚠️ 卸载模型返回非200: {resp.status}")
+        resp = requests.post(url, json={}, timeout=60)
+        if resp.status_code != 200:
+            print(f"⚠️ 卸载模型返回非200: {resp.status_code}")
     except Exception as e:
         print(f"⚠️ 卸载模型异常 {e}")
 
 
-async def translate_one(
-    session: aiohttp.ClientSession,
-    sem: asyncio.Semaphore,
-    system_prompt: str,
-    ref_texts: list[str],
-    current_text: str,
-    model_identifier: str
-) -> str:
+def translate_one(system_prompt: str,
+                  ref_texts: list[str],
+                  current_text: str,
+                  model_identifier: str) -> str:
     user_parts = []
     for idx, rt in enumerate(ref_texts):
         user_parts.append(f"【参考上文{idx+1}】：{rt}")
@@ -261,6 +257,7 @@ async def translate_one(
     user_parts.append("---待翻译片段---")
     user_parts.append(current_text)
     user_content = "\n".join(user_parts)
+
     payload = {
         "model": model_identifier,
         "messages": [
@@ -271,39 +268,30 @@ async def translate_one(
         "max_tokens": MAX_TOKENS
     }
     url = f"{API_COMPAT_BASE}/chat/completions"
+
     for attempt in range(MAX_RETRY):
-        async with sem:
-            try:
-                async with session.post(url, json=payload, timeout=REQUEST_TIMEOUT) as resp:
-                    resp.raise_for_status()
-                    j = await resp.json()
-                    res_text = j["choices"][0]["message"]["content"].strip()
-                    print("RAW:", res_text)
-                    return res_text
-            except Exception as e:
-                await asyncio.sleep(1.0 * (attempt+1))
-                if attempt == MAX_RETRY - 1:
-                    print(f"\n⚠️本条翻译多次失败: {str(e)}, 原文:{current_text[:60]}")
-                    return ""
+        try:
+            resp = requests.post(url, json=payload, timeout=REQUEST_TIMEOUT)
+            resp.raise_for_status()
+            j = resp.json()
+            res_text = j["choices"][0]["message"]["content"].strip()
+            # 同时打印源文本 + 模型返回原始结果
+            print(f"\nSRC: {current_text}")
+            print(f"RAW: {res_text}")
+            return res_text
+        except Exception as e:
+            import time
+            time.sleep(1.0 * (attempt + 1))
+            if attempt == MAX_RETRY - 1:
+                print(f"\n⚠️本条翻译多次失败: {str(e)}, 原文:{current_text[:60]}")
+                return ""
     return ""
 
 
-async def process_single_file(
-    input_path: Path,
-    lang: str,
-    jobs: int,
-    model_key: str,
-    session: aiohttp.ClientSession,
-    aspect_preset: dict
-):
-    """处理单个srt文件，兼容缺少块空行的紧凑srt/txt字幕"""
-    output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
-    print(f"\n===== 处理文件：{input_path} =====")
-    print(f"📄 输出文件自动生成: {output_path}")
-    # ========= 手动解析：兼容缺少空行的SRT/txt字幕 =========
-    raw_text = input_path.read_text(encoding="utf-8")
+def parse_srt_text(raw_text: str):
+    """手动解析无空行SRT，返回pysrt条目列表，不依赖pysrt.open"""
+    import pysrt
     lines = [line.rstrip("\r") for line in raw_text.splitlines()]
-
     blocks = []
     cur_block = []
     for line in lines:
@@ -315,32 +303,42 @@ async def process_single_file(
             cur_block.append(line)
     if cur_block:
         blocks.append("\n".join(cur_block))
-
     fixed_srt = "\n\n".join(blocks)
     srt_subs = pysrt.from_string(fixed_srt)
-    items = list(srt_subs)
+    return list(srt_subs)
+
+
+def process_single_file(input_path: Path,
+                        lang: str,
+                        jobs: int,
+                        model_key: str,
+                        aspect_preset: dict):
+    """处理单个srt文件，同步逐条翻译"""
+    output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
+    print(f"\n===== 处理文件：{input_path} =====")
+    print(f"📄 输出文件自动生成: {output_path}")
+
+    raw_text = input_path.read_text(encoding="utf-8")
+    items = parse_srt_text(raw_text)
     print(f"📖 手动解析SRT完成，共 {len(items)} 条字幕")
-    # =================================================
-    semaphore = asyncio.Semaphore(jobs)
-    tasks = []
+
+    translated_results = []
     ref_buffer = []
-    for idx, sub in enumerate(items):
+
+    pbar = tqdm(total=len(items), desc="翻译进度")
+    for sub in items:
         current_raw = sub.text.strip()
         ref = ref_buffer[-SLIDING_WINDOW_SIZE:]
-        task = translate_one(
-            session=session,
-            sem=semaphore,
+        # 同步调用，等待本条翻译完成才进入下一条
+        result = translate_one(
             system_prompt=LANG_PROMPTS[lang],
             ref_texts=ref,
             current_text=current_raw,
             model_identifier=model_key
         )
-        tasks.append(task)
+        translated_results.append(result)
         ref_buffer.append(current_raw)
-
-    pbar = tqdm(total=len(tasks), desc="翻译进度")
-    translated_results = await asyncio.gather(*tasks)
-    pbar.update(len(translated_results))
+        pbar.update(1)
     pbar.close()
 
     ass_text = build_ass_content(
@@ -357,12 +355,12 @@ async def process_single_file(
     print(f"✅ ASS输出完成 → {output_path.resolve()}")
 
 
-async def main():
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需‑i)")
     parser.add_argument("-l", "--lang", default="en", choices=["cn", "en", "ja", "ko"],
                         help="目标语种 en/ja/ko/cn 默认en")
-    parser.add_argument("-J", "--jobs", type=int, default=1, help="单文件内部并发请求数，默认1串行")
+    parser.add_argument("-J", "--jobs", type=int, default=1, help="【同步版本无效，保留参数兼容旧命令】单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
     parser.add_argument("-A", "--aspect", default="9:16", choices=["9:16", "16:9"],
                         help="画幅预设 9:16(竖屏默认) / 16:9(横屏)")
@@ -390,31 +388,29 @@ async def main():
             raise SystemExit(1)
         input_paths.append(p)
 
-    connector = aiohttp.TCPConnector(limit=args.jobs + 4)
-    async with aiohttp.ClientSession(connector=connector) as session:
-        await check_lmstudio_connect(session)
-        all_models = await get_loaded_model_list(session)
-        all_keys = {m["key"] for m in all_models}
-        if target_model_key not in all_keys:
-            raise SystemExit(f"❌脚本内置模型key {target_model_key} 在LM‑Studio返回模型列表不存在，请核对MODEL_KEYS")
-        model_meta = next(m for m in all_models if m["key"] == target_model_key)
-        loaded_instances = model_meta.get("loaded_instances", [])
-        if len(loaded_instances) == 0:
-            await load_model(session, target_model_key)
-        else:
-            print(f"✅ 模型 {target_model_key} 已经处于加载状态，复用")
+    check_lmstudio_connect()
+    all_models = get_loaded_model_list()
+    all_keys = {m["key"] for m in all_models}
+    if target_model_key not in all_keys:
+        raise SystemExit(f"❌脚本内置模型key {target_model_key} 在LM‑Studio返回模型列表不存在，请核对MODEL_KEYS")
+    model_meta = next(m for m in all_models if m["key"] == target_model_key)
+    loaded_instances = model_meta.get("loaded_instances", [])
+    if len(loaded_instances) == 0:
+        load_model(target_model_key)
+    else:
+        print(f"✅ 模型 {target_model_key} 已经处于加载状态，复用")
 
-        for in_path in input_paths:
-            await process_single_file(
-                input_path=in_path,
-                lang=args.lang,
-                jobs=args.jobs,
-                model_key=target_model_key,
-                session=session,
-                aspect_preset=aspect_preset
-            )
-        await unload_all_models(session)
+    for in_path in input_paths:
+        process_single_file(
+            input_path=in_path,
+            lang=args.lang,
+            jobs=args.jobs,
+            model_key=target_model_key,
+            aspect_preset=aspect_preset
+        )
+    unload_all_models()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    import pysrt
+    main()
