@@ -5,7 +5,6 @@ from tqdm import tqdm
 from pathlib import Path
 import time
 import sys
-
 # ===================== 【用户可修改常量区】 =====================
 MODEL_KEYS = [
     "openai/gpt-oss-20b",
@@ -18,6 +17,10 @@ LM_STUDIO_HOST = "localhost"
 LM_STUDIO_PORT = 1234
 API_NATIVE_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/api/v1"
 API_COMPAT_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1"
+
+# 重复文本合并翻译优化配置
+MERGE_SAME_TEXT = True
+MAX_MERGE_TEXT_LEN = 120   # 超过该字符数的字幕，禁止分组复用，强制独立翻译
 
 # 临时日志固定路径
 TEMP_DIR = Path("/tmp/")
@@ -237,15 +240,23 @@ def load_model(model_key: str):
     print(f"✅ 模型 {model_key} 加载完成")
 
 
-def unload_all_models():
+def unload_all_models(loaded_model_list):
     print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
-    try:
-        resp = requests.post(url, json={}, timeout=60)
-        if resp.status_code != 200:
-            print(f"⚠️ 卸载模型返回非200: {resp.status_code}")
-    except Exception as e:
-        print(f"⚠️ 卸载模型异常 {e}")
+    for model_meta in loaded_model_list:
+        instances = model_meta.get("loaded_instances", [])
+        for inst_id in instances:
+            _id = inst_id.get("id", "unknown")
+            print(f'unload:{_id}')
+            payload = {"instance_id": _id}
+            try:
+                resp = requests.post(url, json=payload, timeout=60)
+                if resp.status_code not in (200,201):
+                    print(f"⚠️ 卸载实例 {inst_id} 返回状态码: {resp.status_code}, resp={resp.text}")
+                else:
+                    print(f"✅ 已卸载实例 instance_id={inst_id}")
+            except Exception as e:
+                print(f"⚠️ 卸载实例 {inst_id} 异常 {e}")
 
 
 def translate_one(system_prompt: str,
@@ -329,6 +340,8 @@ def process_single_file(input_path: Path,
 
     translated_results = []
     ref_buffer = []
+    group_cache = dict()  # key:strip文本 ->译文，用于重复文本复用翻译
+
     pbar = tqdm(
         total=len(items),
         desc="翻译进度",
@@ -336,18 +349,45 @@ def process_single_file(input_path: Path,
         leave=True,
         dynamic_ncols=True
     )
+
     for sub in items:
         current_raw = sub.text.strip()
         ref = ref_buffer[-SLIDING_WINDOW_SIZE:]
-        result = translate_one(
-            system_prompt=LANG_PROMPTS[lang],
-            ref_texts=ref,
-            current_text=current_raw,
-            model_identifier=model_key,
-            log_fh=log_fh
-        )
+
+        use_cached = False
+        if MERGE_SAME_TEXT and len(current_raw) <= MAX_MERGE_TEXT_LEN:
+            if current_raw in group_cache:
+                # 复用已经翻译好的结果，不再调用LLM
+                result = group_cache[current_raw]
+                use_cached = True
+            else:
+                result = translate_one(
+                    system_prompt=LANG_PROMPTS[lang],
+                    ref_texts=ref,
+                    current_text=current_raw,
+                    model_identifier=model_key,
+                    log_fh=log_fh
+                )
+                group_cache[current_raw] = result
+        else:
+            # 超长文本 / 关闭合并，强制独立翻译
+            result = translate_one(
+                system_prompt=LANG_PROMPTS[lang],
+                ref_texts=ref,
+                current_text=current_raw,
+                model_identifier=model_key,
+                log_fh=log_fh
+            )
+
+        # 复用缓存条目，也要写入日志，保持日志完整性
+        if use_cached:
+            log_line_src = f"SRC: {current_raw}"
+            log_line_raw = f"RAW(CACHED): {result}"
+            log_fh.write(f"{log_line_src}\n{log_line_raw}\n")
+            log_fh.flush()
+
         translated_results.append(result)
-        ref_buffer.append(current_raw)
+        ref_buffer.append(sub.text.strip())
         pbar.update(1)
     pbar.close()
 
@@ -373,9 +413,8 @@ def main():
     parser.add_argument("-J", "--jobs", type=int, default=1, help="【同步版本无效，保留参数兼容旧命令】单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
     parser.add_argument("-A", "--aspect", default="9:16", choices=["9:16", "16:9"],
-                        help="画幅预设 9:16(竖屏默认) / 16:9(横屏)")
-    parser.add_argument("-k", "--keep", action="store_true", help="keep：正常结束后保留temp/srt_trans_ass.log；不加-k任务完成自动删除日志")
-
+                        help="画幅预设 9:16竖屏(默认) / 16:9横屏")
+    parser.add_argument("-k", "--keep", action="store_true", help="keep：正常结束后保留/tmp/srt_trans_ass.log；不加‑k任务成功完成自动删除日志")
     args = parser.parse_args()
 
     if not args.srt_files:
@@ -384,7 +423,6 @@ def main():
 
     # 确保temp目录存在
     TEMP_DIR.mkdir(exist_ok=True)
-    # w模式：每次运行直接覆盖旧日志
     log_fh = open(TEMP_LOG_PATH, "w", encoding="utf-8")
 
     if args.model_index < 0 or args.model_index >= len(MODEL_KEYS):
@@ -428,10 +466,10 @@ def main():
             aspect_preset=aspect_preset,
             log_fh=log_fh
         )
-    unload_all_models()
+    # 传入全部模型列表，逐个卸载instance_id
+    unload_all_models(all_models)
     log_fh.close()
 
-    # 只有全部流程正常走完，才判断是否删除日志；异常崩溃不会走到这里，日志保留方便排错
     if not args.keep:
         if TEMP_LOG_PATH.exists():
             TEMP_LOG_PATH.unlink()
