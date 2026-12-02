@@ -3,10 +3,10 @@ import argparse
 import requests
 from tqdm import tqdm
 from pathlib import Path
-import re
+import time
+import sys
 
 # ===================== 【用户可修改常量区】 =====================
-# 手动维护本地模型列表，index0 = 默认首选模型
 MODEL_KEYS = [
     "openai/gpt-oss-20b",
     "deepseek-v4-pro-qwen3.5-9b-uncensored-mlx",
@@ -19,7 +19,11 @@ LM_STUDIO_PORT = 1234
 API_NATIVE_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/api/v1"
 API_COMPAT_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1"
 
-# 画幅预设配置：9:16(竖屏) / 16:9(横屏)，两套均开启 WrapStyle=1
+# 临时日志固定路径
+TEMP_DIR = Path("./temp")
+LOG_FILENAME = "srt_trans_ass.log"
+TEMP_LOG_PATH = TEMP_DIR / LOG_FILENAME
+
 ASPECT_PRESETS = {
     "9:16": {
         "playres_x": 1080,
@@ -30,7 +34,7 @@ ASPECT_PRESETS = {
             Fontname="PingFang SC",
             Fontsize=76,
             PrimaryColour="&H00FFFFFF",
-            OutlineColour="&H00000000",
+            SecondaryColour="&H00000000",
             BackColour="&H00000000",
             Bold=1,
             Italic=0,
@@ -54,7 +58,7 @@ ASPECT_PRESETS = {
             Fontname="PingFang SC",
             Fontsize=60,
             PrimaryColour="&H0000FFFF",
-            OutlineColour="&H00000000",
+            SecondaryColour="&H00000000",
             BackColour="&H00000000",
             Bold=0,
             Italic=0,
@@ -83,7 +87,7 @@ ASPECT_PRESETS = {
             Fontname="PingFang SC",
             Fontsize=56,
             PrimaryColour="&H00FFFFFF",
-            OutlineColour="&H00000000",
+            SecondaryColour="&H00000000",
             BackColour="&H00000000",
             Bold=1,
             Italic=0,
@@ -107,7 +111,7 @@ ASPECT_PRESETS = {
             Fontname="PingFang SC",
             Fontsize=40,
             PrimaryColour="&H0000FFFF",
-            OutlineColour="&H00000000",
+            SecondaryColour="&H00000000",
             BackColour="&H00000000",
             Bold=0,
             Italic=0,
@@ -129,7 +133,6 @@ ASPECT_PRESETS = {
     }
 }
 
-# 语种对应的system prompt
 LANG_PROMPTS = {
     "cn": """你是专业字幕翻译人员。将文本翻译成中文。
 规则：
@@ -169,7 +172,6 @@ def build_ass_style_line(style: dict) -> str:
 
 
 def srt_time_to_ass(hours, minutes, seconds, milliseconds) -> str:
-    """SRT HH:MM:SS,mmm → ASS H:MM:SS.cc"""
     total_seconds = hours * 3600 + minutes * 60 + seconds
     centi = milliseconds // 10
     return f"{hours}:{minutes:02d}:{seconds:02d}.{centi:02d}"
@@ -249,7 +251,8 @@ def unload_all_models():
 def translate_one(system_prompt: str,
                   ref_texts: list[str],
                   current_text: str,
-                  model_identifier: str) -> str:
+                  model_identifier: str,
+                  log_fh):
     user_parts = []
     for idx, rt in enumerate(ref_texts):
         user_parts.append(f"【参考上文{idx+1}】：{rt}")
@@ -275,21 +278,23 @@ def translate_one(system_prompt: str,
             resp.raise_for_status()
             j = resp.json()
             res_text = j["choices"][0]["message"]["content"].strip()
-            # 同时打印源文本 + 模型返回原始结果
-            print(f"\nSRC: {current_text}")
-            print(f"RAW: {res_text}")
+            log_line_src = f"SRC: {current_text}"
+            log_line_raw = f"RAW: {res_text}"
+            log_fh.write(f"{log_line_src}\n{log_line_raw}\n")
+            log_fh.flush()
             return res_text
         except Exception as e:
-            import time
             time.sleep(1.0 * (attempt + 1))
             if attempt == MAX_RETRY - 1:
-                print(f"\n⚠️本条翻译多次失败: {str(e)}, 原文:{current_text[:60]}")
+                err_msg = f"ERR:本条翻译多次失败: {str(e)}, 原文:{current_text[:60]}"
+                log_fh.write(f"{err_msg}\n")
+                log_fh.flush()
+                print(f"\n⚠️{err_msg}")
                 return ""
     return ""
 
 
 def parse_srt_text(raw_text: str):
-    """手动解析无空行SRT，返回pysrt条目列表，不依赖pysrt.open"""
     import pysrt
     lines = [line.rstrip("\r") for line in raw_text.splitlines()]
     blocks = []
@@ -312,8 +317,8 @@ def process_single_file(input_path: Path,
                         lang: str,
                         jobs: int,
                         model_key: str,
-                        aspect_preset: dict):
-    """处理单个srt文件，同步逐条翻译"""
+                        aspect_preset: dict,
+                        log_fh):
     output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
     print(f"\n===== 处理文件：{input_path} =====")
     print(f"📄 输出文件自动生成: {output_path}")
@@ -324,17 +329,22 @@ def process_single_file(input_path: Path,
 
     translated_results = []
     ref_buffer = []
-
-    pbar = tqdm(total=len(items), desc="翻译进度")
+    pbar = tqdm(
+        total=len(items),
+        desc="翻译进度",
+        file=sys.stderr,
+        leave=True,
+        dynamic_ncols=True
+    )
     for sub in items:
         current_raw = sub.text.strip()
         ref = ref_buffer[-SLIDING_WINDOW_SIZE:]
-        # 同步调用，等待本条翻译完成才进入下一条
         result = translate_one(
             system_prompt=LANG_PROMPTS[lang],
             ref_texts=ref,
             current_text=current_raw,
-            model_identifier=model_key
+            model_identifier=model_key,
+            log_fh=log_fh
         )
         translated_results.append(result)
         ref_buffer.append(current_raw)
@@ -364,6 +374,7 @@ def main():
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
     parser.add_argument("-A", "--aspect", default="9:16", choices=["9:16", "16:9"],
                         help="画幅预设 9:16(竖屏默认) / 16:9(横屏)")
+    parser.add_argument("-k", "--keep", action="store_true", help="keep：正常结束后保留temp/srt_trans_ass.log；不加-k任务完成自动删除日志")
 
     args = parser.parse_args()
 
@@ -371,10 +382,16 @@ def main():
         parser.print_help()
         raise SystemExit(1)
 
+    # 确保temp目录存在
+    TEMP_DIR.mkdir(exist_ok=True)
+    # w模式：每次运行直接覆盖旧日志
+    log_fh = open(TEMP_LOG_PATH, "w", encoding="utf-8")
+
     if args.model_index < 0 or args.model_index >= len(MODEL_KEYS):
         print(f"❌ model‑index 越界。合法下标范围:0~{len(MODEL_KEYS)-1}")
         for i, k in enumerate(MODEL_KEYS):
             print(f"  [{i}] {k}")
+        log_fh.close()
         raise SystemExit(1)
 
     target_model_key = MODEL_KEYS[args.model_index]
@@ -385,6 +402,7 @@ def main():
         p = Path(fpath)
         if not p.is_file():
             print(f"❌ 文件不存在：{fpath}")
+            log_fh.close()
             raise SystemExit(1)
         input_paths.append(p)
 
@@ -392,6 +410,7 @@ def main():
     all_models = get_loaded_model_list()
     all_keys = {m["key"] for m in all_models}
     if target_model_key not in all_keys:
+        log_fh.close()
         raise SystemExit(f"❌脚本内置模型key {target_model_key} 在LM‑Studio返回模型列表不存在，请核对MODEL_KEYS")
     model_meta = next(m for m in all_models if m["key"] == target_model_key)
     loaded_instances = model_meta.get("loaded_instances", [])
@@ -406,9 +425,19 @@ def main():
             lang=args.lang,
             jobs=args.jobs,
             model_key=target_model_key,
-            aspect_preset=aspect_preset
+            aspect_preset=aspect_preset,
+            log_fh=log_fh
         )
     unload_all_models()
+    log_fh.close()
+
+    # 只有全部流程正常走完，才判断是否删除日志；异常崩溃不会走到这里，日志保留方便排错
+    if not args.keep:
+        if TEMP_LOG_PATH.exists():
+            TEMP_LOG_PATH.unlink()
+            print(f"🧹 临时日志已自动删除（使用 -k 参数可保留日志 {TEMP_LOG_PATH}")
+    else:
+        print(f"💾 keep模式，日志已保留：{TEMP_LOG_PATH.resolve()}")
 
 
 if __name__ == "__main__":
