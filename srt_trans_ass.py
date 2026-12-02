@@ -80,19 +80,25 @@ STYLE_TARGET = dict(
 
 # 语种对应的system prompt
 LANG_PROMPTS = {
+    "cn": """你是专业字幕翻译人员。将文本翻译成中文。
+规则：
+1. 仅输出最终译文。
+2. 不得输出任何思考过程、分析、推理、解释内容。
+3. 不使用Markdown格式，不加注释，不附带额外文字。
+""",
     "en": """You are professional subtitle translator. Translate Chinese text to English.
 RULES:
 1. ONLY output final translated text.
 2. DO NOT output any thinking process, analysis, reasoning, explanation.
 3. No markdown, no notes, no extra words.""",
 
-    "ja": """あなたはプロの字幕翻訳者。中国語を日本語へ翻訳してください。
+    "ja": """あなたはプロの字幕翻訳者。日本語へ翻訳してください。
 ルール：
 1. 翻訳結果のテキストだけ出力せよ。
 2. 思考プロセス、分析、解説を一切出力禁止。
 3. Markdown、注釈、余分な文章は出力しない。""",
 
-    "ko": """전문 자막 번역가입니다. 중국어를 한국어로 번역하십시오.
+    "ko": """전문 자막 번역가입니다. 한국어로 번역하십시오.
 규칙:
 1. 최종 번역된 텍스트만 출력하십시오.
 2. 사고과정, 분석, 설명 절대 출력 금지.
@@ -229,7 +235,6 @@ async def translate_one(
                     return ""
     return ""
 
-
 async def process_single_file(
     input_path: Path,
     lang: str,
@@ -237,14 +242,34 @@ async def process_single_file(
     model_key: str,
     session: aiohttp.ClientSession
 ):
-    """处理单个srt文件，生成ass"""
+    """处理单个srt文件，兼容缺少块空行的紧凑srt/txt字幕"""
     output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
     print(f"\n===== 处理文件：{input_path} =====")
     print(f"📄 输出文件自动生成: {output_path}")
 
-    srt_subs = pysrt.open(str(input_path))
+    # ========= 预处理：修复没有空行分隔的SRT =========
+    raw_text = input_path.read_text(encoding="utf‑8")
+    lines = [line.rstrip("\r") for line in raw_text.splitlines()]
+
+    blocks = []
+    cur_block = []
+    for line in lines:
+        # 判断：一整行是数字 → 新字幕块开始
+        if line.isdigit():
+            if cur_block:
+                blocks.append("\n".join(cur_block))
+            cur_block = [line]
+        else:
+            cur_block.append(line)
+    if cur_block:
+        blocks.append("\n".join(cur_block))
+
+    # blocks 里面每一块是一条完整srt条目字符串，拼接成完整srt（块之间强制双换行）
+    fixed_srt = "\n\n".join(blocks)
+    srt_subs = pysrt.from_string(fixed_srt)
     items = list(srt_subs)
-    print(f"📖 读取SRT完成，共 {len(items)} 条字幕")
+    print(f"📖 手动解析SRT完成，共 {len(items)} 条字幕")
+    # =================================================
 
     semaphore = asyncio.Semaphore(jobs)
     tasks = []
@@ -273,11 +298,10 @@ async def process_single_file(
         f.write(ass_text)
     print(f"✅ ASS输出完成 → {output_path.resolve()}")
 
-
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需‑i)")
-    parser.add_argument("-l", "--lang", default="en", choices=["en","ja","ko"], help="目标语种 en/ja/ko 默认en")
+    parser.add_argument("-l", "--lang", default="en", choices=["cn", "en","ja","ko"], help="目标语种 en/ja/ko/cn 默认en")
     parser.add_argument("-J", "--jobs", type=int, default=1, help="单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
     args = parser.parse_args()
