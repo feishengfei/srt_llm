@@ -20,7 +20,7 @@ API_NATIVE_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/api/v1"
 API_COMPAT_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1"
 
 # 临时日志固定路径
-TEMP_DIR = Path("./temp")
+TEMP_DIR = Path("/tmp/")
 LOG_FILENAME = "srt_trans_ass.log"
 TEMP_LOG_PATH = TEMP_DIR / LOG_FILENAME
 

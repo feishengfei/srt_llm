@@ -35,7 +35,7 @@ options:
                         脚本内置MODEL_KEYS模型列表下标，默认 0
   -A, --aspect {9:16,16:9}
                         画幅预设：9:16竖屏(默认) / 16:9横屏
-  -k, --keep            keep：正常结束后保留临时日志 ./temp/srt_trans_ass.log；不加‑k，任务成功完成自动删除日志；程序异常崩溃日志会保留用于排查问题
+  -k, --keep            keep：正常结束后保留临时日志 /tmp/srt_trans_ass.log；不加‑k，任务成功完成自动删除日志；程序异常崩溃日志会保留用于排查问题
 ```
 
 ## 使用示例
@@ -49,7 +49,7 @@ python3 ./srt_trans_ass.py 明代_刘元卿_多忧者.srt.txt -l en
 ```bash
 python3 ./srt_trans_ass.py story.srt -l ja -A 16:9 -k
 ```
-输出：`story_ja.ass`，日志保存至 `./temp/srt_trans_ass.log`
+输出：`story_ja.ass`，日志保存至 `/tmp/srt_trans_ass.log`
 
 ### 示例3：同时处理多个字幕文件，指定模型下标并保留日志
 ```bash
@@ -58,14 +58,14 @@ python3 ./srt_trans_ass.py file1.srt file2.srt -l en -M 1 -A 9:16 -k
 
 ### 实时查看保留的日志（另开终端）
 ```bash
-tail -f ./temp/srt_trans_ass.log
+tail -f /tmp/srt_trans_ass.log
 ```
 
 ## 输出说明
 - 输出ASS与输入文件同目录，命名格式 `{原文件名}_{语种}.ass`
 - Script Info 自动写入对应画幅 PlayResX/Y、`WrapStyle:1`
 - Style 内置两套预设，**中文 Source、译文 Target 使用分离锚点**，长文本换行不会互相覆盖。
-- 临时日志：程序运行时写入 `./temp/srt_trans_ass.log`；**不加‑k：任务正常结束自动删除；带‑k：永久保留；异常崩溃不删除日志，方便排错；每次运行会覆盖旧日志内容，不会追加**。
+- 临时日志：程序运行时写入 `/tmp/srt_trans_ass.log`；**不加‑k：任务正常结束自动删除；带‑k：永久保留；异常崩溃不删除日志，方便排错；每次运行会覆盖旧日志内容，不会追加**。
 
 ## 修改字幕样式
 编辑脚本内 `ASPECT_PRESETS` 字典，可以修改：字号、颜色、描边、MarginV边距、字体等ASS全部样式参数。
@@ -75,7 +75,7 @@ tail -f ./temp/srt_trans_ass.log
 2. 脚本结束会调用 LM‑Studio API 卸载模型释放显存；
 3. 输入srt如果是语音转写输出的txt，允许条目之间没有空行，脚本内置手动SRT分块解析；
 4. ASS 硬烧录建议使用 ffmpeg，播放器可使用 IINA / mpv。
-5. temp目录由脚本自动创建，无需手动建立。
+5. tmp目录由脚本自动创建，无需手动建立。
 
 ## 常见问题
 > Q：卸载模型提示 415 警告
@@ -84,5 +84,5 @@ A：脚本已经修复该问题，如仍出现属于LM‑Studio接口本身兼�
 > Q：翻译返回空字符串
 A：检查LM‑Studio模型是否已经加载；降低并发`-J 1`；调高`MAX_TOKENS`参数。
 
-> Q：没有看到 temp/srt_trans_ass.log 文件
+> Q：没有看到 /tmp/srt_trans_ass.log 文件
 A：默认不加 `-k` 参数，任务成功完成会自动删除该日志；需要查看日志请运行时带上 `-k`。
