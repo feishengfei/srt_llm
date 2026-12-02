@@ -16,67 +16,120 @@ MODEL_KEYS = [
     "openai-gpt-oss-20b-heretic-uncensored-neo-imatrix",
     "gemma-4-e4b-it"
 ]
-
 LM_STUDIO_HOST = "localhost"
 LM_STUDIO_PORT = 1234
 API_NATIVE_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/api/v1"
 API_COMPAT_BASE = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1"
 
-# ========== 竖屏 9:16 1080 × 1920 ==========
-ASS_PLAYRES_X = 1080
-ASS_PLAYRES_Y = 1920
-
-# ASS样式：SOURCE 中文主字幕【放在上方，白色 RGB(255,255,255)】
-STYLE_SOURCE = dict(
-    Name="Source",
-    Fontname="PingFang SC",
-    Fontsize=76,
-    PrimaryColour="&H00FFFFFF",
-    OutlineColour="&H00000000",
-    BackColour="&H00000000",
-    Bold=1,
-    Italic=0,
-    Underline=0,
-    StrikeOut=0,
-    ScaleX=100,
-    ScaleY=100,
-    Spacing=0,
-    Angle=0,
-    BorderStyle=1,
-    Outline=2,
-    Shadow=0.8,
-    Alignment=2,
-    MarginL=40,
-    MarginR=40,
-    MarginV=320,    # 上边距，中文放上面
-    Encoding=1
-)
-
-# ASS样式：TARGET 英文翻译字幕【放在下方，黄色 RGB(255,255,0)】
-STYLE_TARGET = dict(
-    Name="Target",
-    Fontname="PingFang SC",
-    Fontsize=60,
-    PrimaryColour="&H0000FFFF",
-    OutlineColour="&H00000000",
-    BackColour="&H00000000",
-    Bold=0,
-    Italic=0,
-    Underline=0,
-    StrikeOut=0,
-    ScaleX=100,
-    ScaleY=100,
-    Spacing=0,
-    Angle=0,
-    BorderStyle=1,
-    Outline=2,
-    Shadow=0.8,
-    Alignment=2,
-    MarginL=40,
-    MarginR=40,
-    MarginV=190,    # 下边距，英文放下面
-    Encoding=1
-)
+# 画幅预设配置：9:16(竖屏) / 16:9(横屏)，两套均开启 WrapStyle=1
+ASPECT_PRESETS = {
+    "9:16": {
+        "playres_x": 1080,
+        "playres_y": 1920,
+        "wrap_style": 1,
+        "style_source": dict(
+            Name="Source",
+            Fontname="PingFang SC",
+            Fontsize=76,
+            PrimaryColour="&H00FFFFFF",
+            OutlineColour="&H00000000",
+            BackColour="&H00000000",
+            Bold=1,
+            Italic=0,
+            Underline=0,
+            StrikeOut=0,
+            ScaleX=100,
+            ScaleY=100,
+            Spacing=0,
+            Angle=0,
+            BorderStyle=1,
+            Outline=2,
+            Shadow=0.8,
+            Alignment=2,
+            MarginL=40,
+            MarginR=40,
+            MarginV=300,
+            Encoding=1
+        ),
+        "style_target": dict(
+            Name="Target",
+            Fontname="PingFang SC",
+            Fontsize=60,
+            PrimaryColour="&H0000FFFF",
+            OutlineColour="&H00000000",
+            BackColour="&H00000000",
+            Bold=0,
+            Italic=0,
+            Underline=0,
+            StrikeOut=0,
+            ScaleX=100,
+            ScaleY=100,
+            Spacing=0,
+            Angle=0,
+            BorderStyle=1,
+            Outline=2,
+            Shadow=0.8,
+            Alignment=8,
+            MarginL=40,
+            MarginR=40,
+            MarginV=1600,
+            Encoding=1
+        )
+    },
+    "16:9": {
+        "playres_x": 1920,
+        "playres_y": 1080,
+        "wrap_style": 1,
+        "style_source": dict(
+            Name="Source",
+            Fontname="PingFang SC",
+            Fontsize=56,
+            PrimaryColour="&H00FFFFFF",
+            OutlineColour="&H00000000",
+            BackColour="&H00000000",
+            Bold=1,
+            Italic=0,
+            Underline=0,
+            StrikeOut=0,
+            ScaleX=100,
+            ScaleY=100,
+            Spacing=0,
+            Angle=0,
+            BorderStyle=1,
+            Outline=2,
+            Shadow=0.8,
+            Alignment=2,
+            MarginL=40,
+            MarginR=40,
+            MarginV=80,
+            Encoding=1
+        ),
+        "style_target": dict(
+            Name="Target",
+            Fontname="PingFang SC",
+            Fontsize=40,
+            PrimaryColour="&H0000FFFF",
+            OutlineColour="&H00000000",
+            BackColour="&H00000000",
+            Bold=0,
+            Italic=0,
+            Underline=0,
+            StrikeOut=0,
+            ScaleX=100,
+            ScaleY=100,
+            Spacing=0,
+            Angle=0,
+            BorderStyle=1,
+            Outline=2,
+            Shadow=0.8,
+            Alignment=8,
+            MarginL=40,
+            MarginR=40,
+            MarginV=920,
+            Encoding=1
+        )
+    }
+}
 
 # 语种对应的system prompt
 LANG_PROMPTS = {
@@ -91,20 +144,17 @@ RULES:
 1. ONLY output final translated text.
 2. DO NOT output any thinking process, analysis, reasoning, explanation.
 3. No markdown, no notes, no extra words.""",
-
     "ja": """あなたはプロの字幕翻訳者。日本語へ翻訳してください。
 ルール：
 1. 翻訳結果のテキストだけ出力せよ。
 2. 思考プロセス、分析、解説を一切出力禁止。
 3. Markdown、注釈、余分な文章は出力しない。""",
-
-    "ko": """전문 자막 번역가입니다. 한국어로 번역하십시오.
+    "ko": """전문 자막 번역가입니다. 중국어를 한국어로 번역하십시오.
 규칙:
 1. 최종 번역된 텍스트만 출력하십시오.
 2. 사고과정, 분석, 설명 절대 출력 금지.
 3. 마크다운, 주석, 불필요한 문장 금지."""
 }
-
 MAX_RETRY = 3
 REQUEST_TIMEOUT = 60
 SLIDING_WINDOW_SIZE = 2
@@ -125,27 +175,32 @@ def srt_time_to_ass(t: pysrt.SubRipTime) -> str:
     return f"{t.hours}:{t.minutes:02d}:{t.seconds:02d}.{centi:02d}"
 
 
-def build_ass_content(srt_items: list[pysrt.SubRipItem], translated_list: list[str]) -> str:
+def build_ass_content(srt_items: list[pysrt.SubRipItem],
+                     translated_list: list[str],
+                     playres_x: int,
+                     playres_y: int,
+                     wrap_style: int,
+                     style_source: dict,
+                     style_target: dict) -> str:
     ass_lines = []
     ass_lines.append("[Script Info]")
     ass_lines.append(f"ScriptType: v4.00+")
-    ass_lines.append(f"PlayResX: {ASS_PLAYRES_X}")
-    ass_lines.append(f"PlayResY: {ASS_PLAYRES_Y}")
+    ass_lines.append(f"PlayResX: {playres_x}")
+    ass_lines.append(f"PlayResY: {playres_y}")
+    ass_lines.append(f"WrapStyle: {wrap_style}")
     ass_lines.append("")
     ass_lines.append("[V4+ Styles]")
     ass_lines.append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding")
-    ass_lines.append(build_ass_style_line(STYLE_SOURCE))
-    ass_lines.append(build_ass_style_line(STYLE_TARGET))
+    ass_lines.append(build_ass_style_line(style_source))
+    ass_lines.append(build_ass_style_line(style_target))
     ass_lines.append("")
     ass_lines.append("[Events]")
     ass_lines.append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
-
     for sub, target_text in zip(srt_items, translated_list):
         start = srt_time_to_ass(sub.start)
         end = srt_time_to_ass(sub.end)
         src_text = sub.text.replace("\n", "\\N")
         tgt_text = target_text.replace("\n", "\\N") if target_text else ""
-        # Source中文在上，Target英文在下，顺序不变，靠MarginV控制位置
         ass_lines.append(f"Dialogue: 0,{start},{end},Source,,0,0,0,,{src_text}")
         ass_lines.append(f"Dialogue: 0,{start},{end},Target,,0,0,0,,{tgt_text}")
     return "\n".join(ass_lines)
@@ -184,7 +239,7 @@ async def unload_all_models(session: aiohttp.ClientSession):
     print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
     try:
-        async with session.post(url, data=None, timeout=60) as resp:
+        async with session.post(url, json={}, timeout=60) as resp:
             if resp.status != 200:
                 print(f"⚠️ 卸载模型返回非200: {resp.status}")
     except Exception as e:
@@ -206,7 +261,6 @@ async def translate_one(
     user_parts.append("---待翻译片段---")
     user_parts.append(current_text)
     user_content = "\n".join(user_parts)
-
     payload = {
         "model": model_identifier,
         "messages": [
@@ -217,7 +271,6 @@ async def translate_one(
         "max_tokens": MAX_TOKENS
     }
     url = f"{API_COMPAT_BASE}/chat/completions"
-
     for attempt in range(MAX_RETRY):
         async with sem:
             try:
@@ -226,7 +279,6 @@ async def translate_one(
                     j = await resp.json()
                     res_text = j["choices"][0]["message"]["content"].strip()
                     print("RAW:", res_text)
-                    # 你要求：去掉think过滤函数，直接返回原文
                     return res_text
             except Exception as e:
                 await asyncio.sleep(1.0 * (attempt+1))
@@ -235,26 +287,26 @@ async def translate_one(
                     return ""
     return ""
 
+
 async def process_single_file(
     input_path: Path,
     lang: str,
     jobs: int,
     model_key: str,
-    session: aiohttp.ClientSession
+    session: aiohttp.ClientSession,
+    aspect_preset: dict
 ):
     """处理单个srt文件，兼容缺少块空行的紧凑srt/txt字幕"""
     output_path = input_path.with_name(f"{input_path.stem}_{lang}.ass")
     print(f"\n===== 处理文件：{input_path} =====")
     print(f"📄 输出文件自动生成: {output_path}")
-
-    # ========= 预处理：修复没有空行分隔的SRT =========
-    raw_text = input_path.read_text(encoding="utf‑8")
+    # ========= 手动解析：兼容缺少空行的SRT/txt字幕 =========
+    raw_text = input_path.read_text(encoding="utf-8")
     lines = [line.rstrip("\r") for line in raw_text.splitlines()]
 
     blocks = []
     cur_block = []
     for line in lines:
-        # 判断：一整行是数字 → 新字幕块开始
         if line.isdigit():
             if cur_block:
                 blocks.append("\n".join(cur_block))
@@ -264,13 +316,11 @@ async def process_single_file(
     if cur_block:
         blocks.append("\n".join(cur_block))
 
-    # blocks 里面每一块是一条完整srt条目字符串，拼接成完整srt（块之间强制双换行）
     fixed_srt = "\n\n".join(blocks)
     srt_subs = pysrt.from_string(fixed_srt)
     items = list(srt_subs)
     print(f"📖 手动解析SRT完成，共 {len(items)} 条字幕")
     # =================================================
-
     semaphore = asyncio.Semaphore(jobs)
     tasks = []
     ref_buffer = []
@@ -293,33 +343,45 @@ async def process_single_file(
     pbar.update(len(translated_results))
     pbar.close()
 
-    ass_text = build_ass_content(items, translated_results)
+    ass_text = build_ass_content(
+        srt_items=items,
+        translated_list=translated_results,
+        playres_x=aspect_preset["playres_x"],
+        playres_y=aspect_preset["playres_y"],
+        wrap_style=aspect_preset["wrap_style"],
+        style_source=aspect_preset["style_source"],
+        style_target=aspect_preset["style_target"]
+    )
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(ass_text)
     print(f"✅ ASS输出完成 → {output_path.resolve()}")
 
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("srt_files", nargs="*", help="一个或多个srt字幕文件路径(位置参数，无需‑i)")
-    parser.add_argument("-l", "--lang", default="en", choices=["cn", "en","ja","ko"], help="目标语种 en/ja/ko/cn 默认en")
+    parser.add_argument("-l", "--lang", default="en", choices=["cn", "en", "ja", "ko"],
+                        help="目标语种 en/ja/ko/cn 默认en")
     parser.add_argument("-J", "--jobs", type=int, default=1, help="单文件内部并发请求数，默认1串行")
     parser.add_argument("-M", "--model-index", type=int, default=0, help="内置模型列表下标，默认0")
+    parser.add_argument("-A", "--aspect", default="9:16", choices=["9:16", "16:9"],
+                        help="画幅预设 9:16(竖屏默认) / 16:9(横屏)")
+
     args = parser.parse_args()
 
-    # 没有传入任何文件，打印帮助并退出
     if not args.srt_files:
         parser.print_help()
         raise SystemExit(1)
 
-    # 校验model index
     if args.model_index < 0 or args.model_index >= len(MODEL_KEYS):
         print(f"❌ model‑index 越界。合法下标范围:0~{len(MODEL_KEYS)-1}")
-        for i,k in enumerate(MODEL_KEYS):
+        for i, k in enumerate(MODEL_KEYS):
             print(f"  [{i}] {k}")
         raise SystemExit(1)
-    target_model_key = MODEL_KEYS[args.model_index]
 
-    # 校验输入文件存在
+    target_model_key = MODEL_KEYS[args.model_index]
+    aspect_preset = ASPECT_PRESETS[args.aspect]
+
     input_paths: list[Path] = []
     for fpath in args.srt_files:
         p = Path(fpath)
@@ -335,7 +397,6 @@ async def main():
         all_keys = {m["key"] for m in all_models}
         if target_model_key not in all_keys:
             raise SystemExit(f"❌脚本内置模型key {target_model_key} 在LM‑Studio返回模型列表不存在，请核对MODEL_KEYS")
-
         model_meta = next(m for m in all_models if m["key"] == target_model_key)
         loaded_instances = model_meta.get("loaded_instances", [])
         if len(loaded_instances) == 0:
@@ -343,16 +404,15 @@ async def main():
         else:
             print(f"✅ 模型 {target_model_key} 已经处于加载状态，复用")
 
-        # 文件之间串行执行
         for in_path in input_paths:
             await process_single_file(
                 input_path=in_path,
                 lang=args.lang,
                 jobs=args.jobs,
                 model_key=target_model_key,
-                session=session
+                session=session,
+                aspect_preset=aspect_preset
             )
-
         await unload_all_models(session)
 
 
