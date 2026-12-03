@@ -241,20 +241,20 @@ def load_model(model_key: str):
 
 
 def unload_all_models(loaded_model_list):
-    print("\n🧹 全部任务完成，执行卸载全部模型，释放内存")
+    print(f"\n🧹 全部任务完成，执行卸载全部模型，释放内存:{loaded_model_list}")
     url = f"{API_NATIVE_BASE}/models/unload"
     for model_meta in loaded_model_list:
         instances = model_meta.get("loaded_instances", [])
         for inst_id in instances:
             _id = inst_id.get("id", "unknown")
-            print(f'unload:{_id}')
+            print(f'🧹 unloading:{_id}')
             payload = {"instance_id": _id}
             try:
                 resp = requests.post(url, json=payload, timeout=60)
                 if resp.status_code not in (200,201):
-                    print(f"⚠️ 卸载实例 {inst_id} 返回状态码: {resp.status_code}, resp={resp.text}")
+                    print(f"⚠️ 卸载实例 {inst_id} -> {_id} 返回状态码: {resp.status_code}, resp={resp.text}")
                 else:
-                    print(f"✅ 已卸载实例 instance_id={inst_id}")
+                    print(f"✅ 已卸载实例 instance_id={inst_id}, _id={_id}")
             except Exception as e:
                 print(f"⚠️ 卸载实例 {inst_id} 异常 {e}")
 
@@ -467,6 +467,7 @@ def main():
             log_fh=log_fh
         )
     # 传入全部模型列表，逐个卸载instance_id
+    all_models = get_loaded_model_list()
     unload_all_models(all_models)
     log_fh.close()
 
