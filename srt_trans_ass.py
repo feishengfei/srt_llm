@@ -7,7 +7,7 @@ import time
 import sys
 # ===================== 【用户可修改常量区】 =====================
 MODEL_KEYS = [
-    "gemma-4-e4b-it"
+    "gemma-4-e4b-it",
     "openai/gpt-oss-20b",
 ]
 LM_STUDIO_HOST = "localhost"
