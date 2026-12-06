@@ -7,11 +7,8 @@ import time
 import sys
 # ===================== 【用户可修改常量区】 =====================
 MODEL_KEYS = [
-    "openai/gpt-oss-20b",
-    "deepseek-v4-pro-qwen3.5-9b-uncensored-mlx",
-    "deepseek-v4-pro-qwen3.5-9b-uncensored-heretic",
-    "openai-gpt-oss-20b-heretic-uncensored-neo-imatrix",
     "gemma-4-e4b-it"
+    "openai/gpt-oss-20b",
 ]
 LM_STUDIO_HOST = "localhost"
 LM_STUDIO_PORT = 1234
@@ -160,10 +157,12 @@ RULES:
 3. 마크다운, 주석, 불필요한 문장 금지."""
 }
 
+REASONING_MODE = "off" #  "off" | "low" | "medium" | "high" | "on"
+
 MAX_RETRY = 3
 REQUEST_TIMEOUT = 60
 SLIDING_WINDOW_SIZE = 2
-MAX_TOKENS = 262144
+MAX_OUTPUT_TOKENS = 262144
 TEMPERATURE = 0.1
 
 # =================================================================
@@ -241,7 +240,7 @@ def load_model(model_key: str):
 
 
 def unload_all_models(loaded_model_list):
-    print(f"\n🧹 全部任务完成，执行卸载全部模型，释放内存:{loaded_model_list}")
+    print(f"\n🧹 全部任务完成，执行卸载全部模型，释放内存")
     url = f"{API_NATIVE_BASE}/models/unload"
     for model_meta in loaded_model_list:
         instances = model_meta.get("loaded_instances", [])
@@ -272,28 +271,38 @@ def translate_one(system_prompt: str,
     user_parts.append(current_text)
     user_content = "\n".join(user_parts)
 
+    # ========== 使用新原生接口 /api/v1/chat ==========
     payload = {
         "model": model_identifier,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content}
-        ],
+        "system_prompt": system_prompt,
+        "input": user_content,
         "temperature": TEMPERATURE,
-        "max_tokens": MAX_TOKENS
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+#        "reasoning": REASONING_MODE,
+        "stream": False,
+        "store": False
     }
-    url = f"{API_COMPAT_BASE}/chat/completions"
+    url = f"{API_NATIVE_BASE}/chat"
 
     for attempt in range(MAX_RETRY):
         try:
             resp = requests.post(url, json=payload, timeout=REQUEST_TIMEOUT)
             resp.raise_for_status()
             j = resp.json()
-            res_text = j["choices"][0]["message"]["content"].strip()
+
+            # 解析新接口返回 output 数组，提取 type=message 的内容
+            res_text = ""
+            for item in j.get("output", []):
+                if item.get("type") == "message":
+                    res_text = item.get("content", "").strip()
+                    break
+
             log_line_src = f"SRC: {current_text}"
             log_line_raw = f"RAW: {res_text}"
             log_fh.write(f"{log_line_src}\n{log_line_raw}\n")
             log_fh.flush()
             return res_text
+
         except Exception as e:
             time.sleep(1.0 * (attempt + 1))
             if attempt == MAX_RETRY - 1:
